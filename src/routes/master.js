@@ -37,7 +37,7 @@ router.put('/company', auth, adminOnly, async (req, res) => {
 router.get('/parties', auth, async (req, res) => {
   const { type, search } = req.query;
   let query = `SELECT p.*, 
-    COALESCE((SELECT SUM(debit) - SUM(credit) FROM ledger WHERE party_id = p.id), p.opening_balance) as current_balance
+    COALESCE((SELECT SUM(debit) - SUM(credit) FROM ledger WHERE party_id = p.id), 0) as current_balance
     FROM parties p WHERE p.is_active = true`;
   const params = [];
   if (type) { params.push(type); query += ` AND (p.party_type = $${params.length} OR p.party_type = 'both')`; }
@@ -56,15 +56,37 @@ router.get('/parties/:id', auth, async (req, res) => {
 router.post('/parties', auth, async (req, res) => {
   const { party_type, name, address, city, mobile, email, pan_vat, credit_days, credit_limit, opening_balance, opening_balance_type } = req.body;
   if (!name || !party_type) return res.status(400).json({ error: 'Name and party_type required' });
+  const client = await pool.connect();
   try {
-    const result = await pool.query(
+    await client.query('BEGIN');
+    const balance = Number(opening_balance || 0);
+    const balanceType = opening_balance_type === 'credit' ? 'credit' : 'debit';
+    const result = await client.query(
       `INSERT INTO parties (party_type, name, address, city, mobile, email, pan_vat, credit_days, credit_limit, opening_balance, opening_balance_type)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-      [party_type, name, address, city, mobile, email, pan_vat, credit_days || 0, credit_limit || 0, opening_balance || 0, opening_balance_type || 'debit']
+      [party_type, name, address, city, mobile, email, pan_vat, credit_days || 0, credit_limit || 0, balance, balanceType]
     );
+    const party = result.rows[0];
+    if (balance > 0) {
+      // Party balances are calculated as SUM(debit) - SUM(credit), so opening balance increases debit.
+      await client.query(
+        `INSERT INTO ledger (party_id, transaction_date, transaction_type, debit, credit, narration)
+         VALUES ($1, CURRENT_DATE, 'opening_balance', $2, $3, $4)`,
+        [
+          party.id,
+          balance,
+          0,
+          `Opening balance: ${name}`
+        ]
+      );
+    }
+    await client.query('COMMIT');
     res.status(201).json(result.rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK');
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
