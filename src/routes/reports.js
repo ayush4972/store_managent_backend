@@ -90,11 +90,11 @@ router.get('/ledger/:party_id', auth, async (req, res) => {
 router.get('/ledger', auth, async (req, res) => {
   const { type } = req.query;
   let query = `SELECT p.id, p.name, p.party_type, p.mobile,
-    COALESCE(SUM(l.debit) - SUM(l.credit), p.opening_balance) as balance
+    COALESCE(SUM(l.debit) - SUM(l.credit), 0) as balance
     FROM parties p LEFT JOIN ledger l ON p.id = l.party_id
     WHERE p.is_active = true`;
   if (type) query += ` AND (p.party_type = '${type}' OR p.party_type = 'both')`;
-  query += ' GROUP BY p.id HAVING COALESCE(SUM(l.debit) - SUM(l.credit), p.opening_balance) != 0 ORDER BY p.name';
+  query += ' GROUP BY p.id HAVING COALESCE(SUM(l.debit) - SUM(l.credit), 0) != 0 ORDER BY p.name';
   const result = await pool.query(query);
   res.json(result.rows);
 });
@@ -211,8 +211,20 @@ router.get('/dashboard', auth, async (req, res) => {
     pool.query(`SELECT COALESCE(SUM(total_amount),0) as total, COUNT(*) as count FROM sales WHERE sale_date = $1`, [today]),
     pool.query(`SELECT COALESCE(SUM(total_amount),0) as total, COUNT(*) as count FROM purchases WHERE purchase_date = $1`, [today]),
     pool.query(`SELECT COALESCE(SUM(s.quantity * s.purchase_rate), 0) as value FROM stock s WHERE s.quantity > 0`),
-    pool.query(`SELECT COALESCE(SUM(debit) - SUM(credit), 0) as total FROM ledger l JOIN parties p ON l.party_id = p.id WHERE p.party_type IN ('customer','both') AND debit > credit`),
-    pool.query(`SELECT COALESCE(SUM(debit) - SUM(credit), 0) as total FROM ledger l JOIN parties p ON l.party_id = p.id WHERE p.party_type IN ('supplier','both') AND debit > credit`),
+    pool.query(`SELECT COALESCE(SUM(balance), 0) as total FROM (
+      SELECT SUM(l.debit) - SUM(l.credit) as balance
+      FROM ledger l JOIN parties p ON l.party_id = p.id
+      WHERE p.party_type IN ('customer','both')
+      GROUP BY p.id
+      HAVING SUM(l.debit) - SUM(l.credit) > 0
+    ) balances`),
+    pool.query(`SELECT COALESCE(SUM(balance), 0) as total FROM (
+      SELECT SUM(l.debit) - SUM(l.credit) as balance
+      FROM ledger l JOIN parties p ON l.party_id = p.id
+      WHERE p.party_type IN ('supplier','both')
+      GROUP BY p.id
+      HAVING SUM(l.debit) - SUM(l.credit) > 0
+    ) balances`),
     pool.query(`SELECT COALESCE(SUM(amount),0) as total FROM expenses WHERE DATE_TRUNC('month', expense_date) = DATE_TRUNC('month', CURRENT_DATE)`),
     pool.query(`SELECT COUNT(*) as count FROM stock WHERE expiry_date <= CURRENT_DATE + 30 AND expiry_date >= CURRENT_DATE AND quantity > 0`),
     pool.query(`SELECT COUNT(*) as count FROM products p WHERE p.is_active = true AND p.minimum_stock > 0 AND (SELECT COALESCE(SUM(quantity),0) FROM stock s WHERE s.product_id = p.id) <= p.minimum_stock`),

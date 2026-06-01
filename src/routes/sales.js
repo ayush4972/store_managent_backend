@@ -74,6 +74,19 @@ router.post('/', auth, async (req, res) => {
     }
     const disc = discount_amount || 0;
     const total_amount = subtotal - disc + vat_amount;
+    const normalizedPaidAmount = paid_amount === undefined || paid_amount === null || paid_amount === ''
+      ? (payment_mode === 'credit' ? 0 : total_amount)
+      : Number(paid_amount);
+    if (Number.isNaN(normalizedPaidAmount) || normalizedPaidAmount < 0) {
+      throw new Error('Paid amount must be 0 or more');
+    }
+    if (normalizedPaidAmount > total_amount) {
+      throw new Error('Paid amount cannot be greater than total amount');
+    }
+    const outstandingAmount = total_amount - normalizedPaidAmount;
+    if (outstandingAmount > 0 && !customer_id) {
+      throw new Error('Select a customer when paid amount is less than total');
+    }
 
     // Insert sale header
     const saleResult = await client.query(
@@ -81,7 +94,7 @@ router.post('/', auth, async (req, res) => {
        total_amount, paid_amount, payment_mode, bill_type, notes, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *`,
       [bill_no, customer_id || null, customer_name || null, sale_date || new Date(),
-       subtotal, disc, vat_amount, total_amount, paid_amount || total_amount,
+       subtotal, disc, vat_amount, total_amount, normalizedPaidAmount,
        payment_mode || 'cash', bill_type || 'tax_invoice', notes, req.user.id]
     );
     const sale = saleResult.rows[0];
@@ -108,20 +121,13 @@ router.post('/', auth, async (req, res) => {
       );
     }
 
-    // Ledger entry if credit customer
-    if (customer_id && payment_mode === 'credit') {
+    // Ledger tracks only the unpaid balance for the customer.
+    if (customer_id && outstandingAmount > 0) {
       await client.query(
         `INSERT INTO ledger (party_id, transaction_date, transaction_type, reference_id, reference_no, debit, narration)
          VALUES ($1,$2,'sale',$3,$4,$5,$6)`,
-        [customer_id, sale_date || new Date(), sale.id, bill_no, total_amount, `Sale: ${bill_no}`]
+        [customer_id, sale_date || new Date(), sale.id, bill_no, outstandingAmount, `Sale outstanding: ${bill_no}`]
       );
-      if (paid_amount && paid_amount > 0) {
-        await client.query(
-          `INSERT INTO ledger (party_id, transaction_date, transaction_type, reference_id, reference_no, credit, narration)
-           VALUES ($1,$2,'receipt',$3,$4,$5,$6)`,
-          [customer_id, sale_date || new Date(), sale.id, bill_no, paid_amount, `Receipt against: ${bill_no}`]
-        );
-      }
     }
 
     await client.query('COMMIT');

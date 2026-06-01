@@ -51,7 +51,7 @@ router.post('/', auth, async (req, res) => {
     let subtotal = 0, vat_amount = 0;
     for (const item of items) {
       const lineTotal = item.quantity * item.purchase_rate;
-      const lineDiscount = item.discount_amount || 0;
+      const lineDiscount = (lineTotal * (item.discount_percent || 0)) / 100;
       const lineVat = ((lineTotal - lineDiscount) * (item.vat_percent || 0)) / 100;
       subtotal += lineTotal;
       vat_amount += lineVat;
@@ -69,8 +69,10 @@ router.post('/', auth, async (req, res) => {
 
     // Insert items + update stock
     for (const item of items) {
-      const lineTotal = (item.quantity * item.purchase_rate) - (item.discount_amount || 0) +
-        (((item.quantity * item.purchase_rate) * (item.vat_percent || 0)) / 100);
+      const lineSubtotal = item.quantity * item.purchase_rate;
+      const lineDiscount = (lineSubtotal * (item.discount_percent || 0)) / 100;
+      const lineVat = ((lineSubtotal - lineDiscount) * (item.vat_percent || 0)) / 100;
+      const lineTotal = lineSubtotal - lineDiscount + lineVat;
 
       await client.query(
         `INSERT INTO purchase_items (purchase_id, product_id, batch_no, mfg_date, expiry_date, quantity, free_qty,
@@ -78,8 +80,8 @@ router.post('/', auth, async (req, res) => {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [purchase.id, item.product_id, item.batch_no, item.mfg_date, item.expiry_date,
          item.quantity, item.free_qty || 0, item.purchase_rate, item.sale_rate || 0, item.mrp || 0,
-         item.vat_percent || 0, ((item.quantity * item.purchase_rate * (item.vat_percent || 0)) / 100),
-         item.discount_percent || 0, item.discount_amount || 0, lineTotal]
+         item.vat_percent || 0, lineVat,
+         item.discount_percent || 0, lineDiscount, lineTotal]
       );
 
       // Update stock (batch-wise) - add free qty to total
