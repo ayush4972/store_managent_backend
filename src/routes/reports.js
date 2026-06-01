@@ -11,6 +11,7 @@ router.get('/stock', auth, async (req, res) => {
   let query = `SELECT p.id, p.product_name, p.generic_name, p.unit, p.minimum_stock,
     p.sale_rate, p.vat_percent, c.name as category_name, m.name as manufacturer_name,
     COALESCE(STRING_AGG(DISTINCT s.batch_no, ', ' ORDER BY s.batch_no) FILTER (WHERE s.batch_no IS NOT NULL), '') as batches,
+    COALESCE(STRING_AGG(DISTINCT s.purchase_rate::text, ', ' ORDER BY s.purchase_rate::text) FILTER (WHERE s.purchase_rate IS NOT NULL), '') as purchase_rates,
     COALESCE(SUM(s.quantity), 0) as total_stock,
     COALESCE(SUM(s.quantity * s.purchase_rate), 0) as stock_value
     FROM products p

@@ -174,18 +174,47 @@ router.get('/products/:id', auth, async (req, res) => {
 });
 
 router.post('/products', auth, async (req, res) => {
-  const { product_name, generic_name, manufacturer_id, category_id, unit, purchase_rate, sale_rate, mrp, vat_percent, minimum_stock, barcode, hsn_code } = req.body;
+  const {
+    product_name, generic_name, manufacturer_id, category_id, unit, purchase_rate, sale_rate, mrp,
+    vat_percent, minimum_stock, barcode, hsn_code, opening_expiry_date, opening_quantity,
+    opening_purchase_rate, opening_batch_no
+  } = req.body;
   if (!product_name) return res.status(400).json({ error: 'Product name required' });
   const productUnit = unit || 'Pcs';
+  const openingQty = Number(opening_quantity || 0);
+  const openingRate = Number(opening_purchase_rate || 0);
+  if (openingQty > 0 && !opening_expiry_date) {
+    return res.status(400).json({ error: 'Expiry date required for old stock' });
+  }
+  if (openingQty > 0 && !opening_batch_no) {
+    return res.status(400).json({ error: 'Batch number required for old stock' });
+  }
+  if (openingQty > 0 && openingRate <= 0) {
+    return res.status(400).json({ error: 'Purchase rate required for old stock' });
+  }
+  const client = await pool.connect();
   try {
-    const result = await pool.query(
+    await client.query('BEGIN');
+    const result = await client.query(
       `INSERT INTO products (product_name, generic_name, manufacturer_id, category_id, unit, purchase_rate, sale_rate, mrp, vat_percent, minimum_stock, barcode, hsn_code)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
       [product_name, generic_name, manufacturer_id || null, category_id || null, productUnit, purchase_rate || 0, sale_rate || 0, mrp || 0, vat_percent || 0, minimum_stock || 0, barcode, hsn_code]
     );
+    const product = result.rows[0];
+    if (openingQty > 0) {
+      await client.query(
+        `INSERT INTO stock (product_id, batch_no, expiry_date, purchase_rate, sale_rate, mrp, quantity)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [product.id, opening_batch_no, opening_expiry_date, openingRate, sale_rate || 0, mrp || 0, openingQty]
+      );
+    }
+    await client.query('COMMIT');
     res.status(201).json(result.rows[0]);
   } catch (err) {
+    await client.query('ROLLBACK');
     res.status(500).json({ error: err.message });
+  } finally {
+    client.release();
   }
 });
 
