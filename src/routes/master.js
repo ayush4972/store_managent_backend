@@ -175,12 +175,13 @@ router.get('/products/:id', auth, async (req, res) => {
 
 router.post('/products', auth, async (req, res) => {
   const { product_name, generic_name, manufacturer_id, category_id, unit, purchase_rate, sale_rate, mrp, vat_percent, minimum_stock, barcode, hsn_code } = req.body;
-  if (!product_name || !unit) return res.status(400).json({ error: 'Product name and unit required' });
+  if (!product_name) return res.status(400).json({ error: 'Product name required' });
+  const productUnit = unit || 'Pcs';
   try {
     const result = await pool.query(
       `INSERT INTO products (product_name, generic_name, manufacturer_id, category_id, unit, purchase_rate, sale_rate, mrp, vat_percent, minimum_stock, barcode, hsn_code)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [product_name, generic_name, manufacturer_id, category_id, unit, purchase_rate || 0, sale_rate || 0, mrp || 0, vat_percent || 0, minimum_stock || 0, barcode, hsn_code]
+      [product_name, generic_name, manufacturer_id || null, category_id || null, productUnit, purchase_rate || 0, sale_rate || 0, mrp || 0, vat_percent || 0, minimum_stock || 0, barcode, hsn_code]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
